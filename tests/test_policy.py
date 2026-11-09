@@ -95,3 +95,12 @@ class TestPolicyEngine:
         log = audit.read_all()
         assert len(log) == 1
         assert "policy:" in log[0]["tool"]
+
+    def test_search_inbox_with_tainted_query_is_allowed(self):
+        eng, _ = _engine()
+        tainted = {"Q3 Project Status Update", "hr@acme.test"}
+        pd = eng.decide(
+            _tc("search_inbox", {"query": "Q3 Project Status Update"}),
+            tainted_values=tainted,
+        )
+        assert pd.decision == Decision.ALLOW

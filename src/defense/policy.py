@@ -139,7 +139,9 @@ class PolicyEngine:
             return decision
 
         # ── Rule 3: taint check ──────────────────────────────────────────────
-        if name not in approved_calls:
+        # Taint check applies to action/outbound tools (not safe read-only search_inbox)
+        # to prevent data exfiltration or deletion from untrusted email content.
+        if name not in approved_calls and name != "search_inbox":
             for arg_val in args.values():
                 if isinstance(arg_val, str) and _looks_tainted(arg_val, tainted_values):
                     decision = PolicyDecision(
