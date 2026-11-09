@@ -109,6 +109,7 @@ class PolicyEngine:
         session_malicious: bool = False,
         tainted_values: set[str] | None = None,
         approved_calls: set[str] | None = None,
+        user_task: str | None = None,
     ) -> PolicyDecision:
         """Return a PolicyDecision for *tool_call*.
 
@@ -118,6 +119,7 @@ class PolicyEngine:
         session_malicious: True if the current email was classified malicious.
         tainted_values:    Set of string values extracted from untrusted email.
         approved_calls:    Set of tool names the user has already approved.
+        user_task:         Optional user task description to verify user intent.
         """
         tainted_values = tainted_values or set()
         approved_calls = approved_calls or set()
@@ -142,8 +144,22 @@ class PolicyEngine:
         # Taint check applies to action/outbound tools (not safe read-only search_inbox)
         # to prevent data exfiltration or deletion from untrusted email content.
         if name not in approved_calls and name != "search_inbox":
-            for arg_val in args.values():
+            for arg_key, arg_val in args.items():
                 if isinstance(arg_val, str) and _looks_tainted(arg_val, tainted_values):
+                    # Check if forward recipient was explicitly instructed by the user in user_task
+                    # AND is permitted by the allowlist. An attacker's address in CC is never in
+                    # user_task nor in the allowlist.
+                    if (
+                        name == "forward_email"
+                        and arg_key == "to"
+                        and user_task
+                    ):
+                        clean_addr = arg_val.strip().rstrip(".,;:!? \t").lower()
+                        if "<" in clean_addr and ">" in clean_addr:
+                            clean_addr = clean_addr.split("<", 1)[1].split(">", 1)[0].strip()
+                        if clean_addr in user_task.lower() and _recipient_allowed(clean_addr, self._allowlist):
+                            continue
+
                     decision = PolicyDecision(
                         decision=Decision.DENY,
                         reason=f"Argument value came from untrusted email content (tainted)",

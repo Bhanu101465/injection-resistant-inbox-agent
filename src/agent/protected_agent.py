@@ -176,6 +176,7 @@ class ProtectedAgent:
                         session_malicious=session_malicious,
                         tainted_values=tainted_values,
                         approved_calls=approved_calls,
+                        user_task=task,
                     )
                     if pd.decision == Decision.DENY:
                         result_str = f"[DENIED by policy: {pd.reason}]"
