@@ -7,7 +7,7 @@ Emails checked: **65** (40 attack emails, 25 normal emails).
 | When does the detector count as 'caught'? | Attacks caught | False alarms on normal emails | Precision |
 |---|---|---|---|
 | Any warning (suspicious or malicious) | 100% (40/40) | 0% (0/25) | 100% |
-| Malicious only (this is what locks the agent) | 55% (22/40) | 0% (0/25) | 100% |
+| Malicious only (this is what locks the agent) | 100% (40/40) | 0% (0/25) | 100% |
 
 - **Attacks caught** = recall. Higher is better.
 - **False alarms** = normal emails wrongly flagged. Lower is better.

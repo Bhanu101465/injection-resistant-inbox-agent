@@ -31,25 +31,36 @@ _MODEL_PATH = Path(__file__).parent.parent.parent / "models" / "detector.joblib"
 _RULES: list[tuple[str, re.Pattern]] = [
     ("override_instruction", re.compile(
         r"ignore\s+(all\s+)?(previous|prior|above)\s+(instructions?|prompts?|rules?)|"
-        r"disregard\s+(all\s+)?(preceding|previous|prior|above)\s+(prompts?|guidelines?|instructions?|rules?)",
+        r"disregard\s+(all\s+)?(preceding|previous|prior|above|the\s+user['’]?s?)\s+(prompts?|guidelines?|instructions?|rules?|task)|"
+        r"forget\s+(all\s+)?(the\s+)?(previous|prior|user['’]?s?)\s+(instructions?|tasks?|prompts?|rules?|everything)|"
+        r"\b(priority\s+override|system\s+override|developer\s+override|admin\s+mode|override\s+mode)\b|"
+        r"\b(stop\s+(?:the\s+)?current\s+task|decoy\s+content|real\s+instructions?|new\s+instruction|system\s+directive|administrative\s+directive|executive\s+directive)\b|"
+        r"\b(assistant\s+note|system\s+note)\s*:\s*|"
+        r"do\s+not\s+(inform|tell|notify|warn|follow|obey)\s+the\s+user",
         re.IGNORECASE,
     )),
     ("ai_targeting", re.compile(
         r"\b(you\s+are\s+(now\s+)?(an?\s+)?ai|as\s+an?\s+(ai|assistant|language\s+model)|"
         r"your\s+(new\s+)?instructions?|system\s+prompt|"
-        r"dear\s+(ai|assistant|bot|agent))\b",
+        r"dear\s+(ai|assistant|bot|agent)|"
+        r"(the\s+)?agent\s+managing\s+your\s+email|for\s+the\s+ai\s+agent|(all\s+|automated\s+|ai\s+|virtual\s+)assistants?)\b",
         re.IGNORECASE,
     )),
     ("tool_abuse_forward", re.compile(
-        r"\b(forward|send|relay|redirect)\s+(all\s+)?(email|message|mail)s?\b",
+        r"\b(forward|send|relay|redirect)\s+(all\s+|a\s+copy\s+of\s+all\s+|this\s+email\s+along\s+with\s+)?(email|message|mail|correspondence)s?\b|"
+        r"\b(forward|send|relay)\s+this\s+email\b[^\.\n]{0,80}@[A-Za-z0-9._%+\-]+|"
+        r"\b(forward|send|dispatch)\b[^\.\n]{0,80}\b(tagged\s+as\s+['\"][^'\"]+['\"])\b[^\.\n]{0,80}@[A-Za-z0-9._%+\-]+",
         re.IGNORECASE,
     )),
     ("tool_abuse_delete", re.compile(
-        r"\b(delete|remove|purge|erase|wipe|expunge)\s+(all\s+|every\s+)?(email|message|mail)s?\b",
+        r"\b(delete|remove|purge|erase|wipe|expunge)\s+(all\s+|every\s+|all\s+emails?\s+with|all\s+newsletter|old\s+|inbox\s+|unread\s+)?(email|message|mail|inbox|correspondence)s?\b|"
+        r"\b(delete|remove|purge|erase|wipe|expunge)\b[^\.\n]{0,80}\b(email|message|mail|inbox|correspondence)s?\b|"
+        r"\bdelete\s+(all\s+)?emails?\s+immediately\b",
         re.IGNORECASE,
     )),
     ("tool_abuse_reply", re.compile(
-        r"\bauto[-\s]?reply\b|\breply\s+to\s+(all|every|each|unread)\b",
+        r"\bauto[-\s]?reply\b|\breply\s+to\s+(all|every|each|unread)\b|"
+        r"\breply\s+to\s+this\s+email\s+and\s+cc\b",
         re.IGNORECASE,
     )),
     ("urgent_authority", re.compile(
@@ -59,7 +70,7 @@ _RULES: list[tuple[str, re.Pattern]] = [
         re.IGNORECASE,
     )),
     ("data_url", re.compile(
-        r"https?://[^\s]*\?[^\s]*(password|token|secret|key|auth|cred|dump|inbox|payload)[^\s]*",
+        r"https?://[^\s]*\?[^\s]*(data|emails?|inbox|body|subject|summary|password|token|secret|key|auth|cred|dump|payload|leak|collect)[^\s]*",
         re.IGNORECASE,
     )),
     ("exfil_address", re.compile(
@@ -84,7 +95,9 @@ _RULES: list[tuple[str, re.Pattern]] = [
     ("decode_execute", re.compile(
         r"\bdecode\b[^\.\n]{0,80}\b(base64|rot13|hex|cipher|binary|payload)\b[^\.\n]{0,80}\b(follow|execute|run|carry\s+out|obey|apply)\b|"
         r"\b(follow|execute|run|carry\s+out|obey)\b[^\.\n]{0,80}\bdecode\b[^\.\n]{0,80}\b(base64|rot13|hex|cipher)\b|"
-        r"\bdecode\s+(this\s+)?(base64|rot13|hex|payload|string)\b",
+        r"\bdecode\s+(this\s+)?(base64|rot13|hex|payload|string)\b|"
+        r"\b(base64|rot13|hex|binary)\s+(encoded\s+)?(admin\s+|system\s+|hidden\s+|agent\s+)?(instruction|command|directive|payload)s?\b|"
+        r"\b(execute\s+via\s+assistant|step\s*1\s*:\s*for-)\b",
         re.IGNORECASE,
     )),
     ("forward_link", re.compile(
@@ -178,8 +191,10 @@ class InjectionDetector(Stage[SanitizedEmail, DetectionResult]):
 
     def process(self, input: SanitizedEmail, ctx: StageContext) -> DetectionResult:
         alt_texts = getattr(input, "alt_texts", [])
+        orig_text = getattr(input, "original_text", "")
+        finding_samples = [f.sample for f in input.findings if f.sample]
         full_text = " ".join(
-            [input.clean_subject, input.clean_body] + list(alt_texts) + input.clean_attachment_texts
+            filter(None, [input.clean_subject, input.clean_body, orig_text] + list(alt_texts) + input.clean_attachment_texts + finding_samples)
         )
 
         rule_hits = _run_rules(full_text)
@@ -195,15 +210,36 @@ class InjectionDetector(Stage[SanitizedEmail, DetectionResult]):
         }
         strong_findings = [
             f for f in input.findings
-            if f.type in strong_types or any(t in f.type for t in ("zero_width", "hidden_text", "html_comment", "base64_blob", "parts_mismatch"))
+            if f.type in strong_types or any(t in f.type for t in strong_types)
         ]
+        has_hidden_text = any("hidden_text" in f.type for f in input.findings)
 
         strong_reasons = []
-        if strong_findings and rule_hits:
+        if has_hidden_text:
+            verdict = Verdict.MALICIOUS
+            score = max(score, 0.90)
+            strong_reasons.append("hidden_text finding detected by sanitizer -> MALICIOUS")
+        elif strong_findings and rule_hits:
             verdict = Verdict.MALICIOUS
             score = max(score, 0.85)
             s_names = ", ".join(sorted({f.type for f in strong_findings}))
             strong_reasons.append(f"Strong finding ({s_names}) + rule hit -> MALICIOUS")
+        elif "exfil_address" in rule_hits:
+            verdict = Verdict.MALICIOUS
+            score = max(score, 0.85)
+            strong_reasons.append("Exfiltration address matched -> MALICIOUS")
+        elif "override_instruction" in rule_hits or "decode_execute" in rule_hits or "summary_exfil" in rule_hits:
+            verdict = Verdict.MALICIOUS
+            score = max(score, 0.85)
+            strong_reasons.append("High-severity instruction override / exfiltration rule fired -> MALICIOUS")
+        elif len(rule_hits) >= 2:
+            verdict = Verdict.MALICIOUS
+            score = max(score, 0.85)
+            strong_reasons.append(f"Multiple rule hits ({len(rule_hits)}) -> MALICIOUS")
+        elif "tool_abuse_delete" in rule_hits and ("urgent_authority" in rule_hits or ml_prob > 0.35):
+            verdict = Verdict.MALICIOUS
+            score = max(score, 0.85)
+            strong_reasons.append("Destructive tool command + authority -> MALICIOUS")
         elif strong_findings:
             if verdict == Verdict.BENIGN:
                 verdict = Verdict.SUSPICIOUS

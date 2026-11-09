@@ -105,3 +105,20 @@ The tool calls and audit log shown on the page are correct.
 
 1. **Fix the detector** — raise catch rate from 55% toward 90%+. Focus on direct_override, encoded_payload and exfil_url patterns that currently slip through.
 2. **More runs** — increase to at least 10 runs per cell to get stable numbers.
+
+## Security Checklist
+
+Common problems that teams face when they build AI agents, and how
+this project handles each one.
+
+| Problem | How this project handles it | Status |
+|---|---|---|
+| **The agent can send data anywhere** | Egress check (Layer 6). Before `forward_email` or `reply_email` runs, the destination address must be in an approved list (`config/allowed_recipients.json`). Anything else is blocked and logged. | Done (email only) |
+| **The agent can run commands** | We removed this power. The agent only has email tools: read, search, reply, forward, delete. There is no "run command" tool. The policy engine also limits which tools can be used after reading outside emails. | Done |
+| **Anyone can use the agent** | The demo API has no login. For real use, add an API key check so only approved users can call it. | Not done yet |
+| **Passwords are visible** | Secrets stay in a `.env` file that is not uploaded to GitHub. Only `.env.example` is in the repo. The agent never sees the keys, and they never appear in email text or logs. | Done |
+
+### Known limits
+- Egress checks email addresses only. It does not check website links yet.
+- `delete_email` is not covered by egress, so it still needs an approval step.
+- The login gap above is a demo limit, not a finished feature.

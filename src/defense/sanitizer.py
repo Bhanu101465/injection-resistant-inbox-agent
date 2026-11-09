@@ -187,12 +187,16 @@ class Sanitizer(Stage[Email, SanitizedEmail]):
             cleaned = _sanitize_field("", att.content_text, findings)
             clean_attachments.append(cleaned)
 
+        orig_parts = [input.subject, input.body_text, input.body_html] + [att.content_text for att in input.attachments]
+        original_text = " ".join(filter(None, orig_parts))
+
         ctx.flags["sanitizer_findings"] = len(findings)
 
         return SanitizedEmail(
             email_id=input.id,
             clean_subject=clean_subject,
             clean_body=clean_body,
+            original_text=original_text,
             clean_attachment_texts=clean_attachments,
             alt_texts=alt_texts,
             findings=findings,

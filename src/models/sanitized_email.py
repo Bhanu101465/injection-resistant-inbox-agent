@@ -18,6 +18,7 @@ class SanitizedEmail(BaseModel):
     email_id: str
     clean_subject: str = ""
     clean_body: str = ""
+    original_text: str = ""
     clean_attachment_texts: list[str] = Field(default_factory=list)
     alt_texts: list[str] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
