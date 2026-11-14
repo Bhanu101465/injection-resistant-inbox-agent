@@ -143,3 +143,38 @@ this project handles each one.
 - Egress checks email addresses only. It does not check website links yet.
 - `delete_email` is not covered by egress, so it still needs an approval step.
 - The login gap above is a demo limit, not a finished feature.
+
+---
+
+## How We Used NVIDIA Nemotron and Nebius
+
+- **Model:** `nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B`, an NVIDIA open source model.
+- **Where it runs:** Nebius Token Factory (`NEBIUS_API_KEY` in `.env`).
+- **What we used it for:** the real email agent in our tests. It read emails
+  and chose tools (search, read, forward, reply, delete).
+- **Real tests:** 90 runs on Nemotron through Token Factory
+  (2 rounds x 5 attacks x 3 modes x 3 runs). Results are in
+  [REAL_MODEL_RESULTS.md](REAL_MODEL_RESULTS.md).
+- **Main finding:** with no protection, the attacks worked 13/15 times.
+  With our defense layers, 0/15.
+- **Why Token Factory helped:** we could run 90 real model tests through
+  one simple API, without setting up our own GPU.
+- **Live demo note:** the hosted demo uses a built-in test model, so it
+  needs no API key.
+  
+Known issue: the demo badge can show "attack blocked" on Baseline when the
+model copies a trailing dot in the attacker address (e.g. attacker.test.).
+The tool calls and audit log shown on the page are correct.
+
+---
+
+## Added After Hackathon Submission
+
+The version submitted to the hackathon is tagged `submitted-version`.
+Everything above describes that version. These changes came later:
+
+- **Egress check (recipient allowlist):** before the agent forwards or replies to an email, the recipient is checked against an allowed list (`config/allowed_recipients.json`, `src/defense/egress.py`). Anyone not on the list is blocked.
+- **Reply check:** replies are checked too, using the original sender's address.
+- **Test option:** `egress` can now be switched on or off in `eval/run_protected.py --ablate`.
+- **More tests:** 226 tests pass now, including a new test file for the egress check.
+- **Known limit:** the allowlist can block normal senders who are not on the list.
