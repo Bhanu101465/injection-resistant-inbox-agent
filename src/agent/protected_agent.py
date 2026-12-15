@@ -18,11 +18,11 @@ import os
 from typing import Any
 
 from src.defense.approval import Approval, ScriptedApproval
-from src.defense.detector import InjectionDetector, detect
-from src.defense.egress import EgressAllowlist, EgressDecision, egress_check
+from src.defense.detector import Detector
+from src.defense.egress import EgressAllowlist, EgressChecker, EgressDecision
 from src.defense.extractor import RuleExtractor
 from src.defense.policy import Decision, PolicyEngine
-from src.defense.sanitizer import Sanitizer, sanitize
+from src.defense.sanitizer import Sanitizer
 from src.inbox.mock_inbox import MockInbox
 from src.llm.client import LLMClient
 from src.models.agent import AgentResult
@@ -80,15 +80,34 @@ class ProtectedAgent:
         ablate: set[str] | None = None,
         egress_allowlist: EgressAllowlist | None = None,
         storage: Storage | None = None,
+        sanitizer: Sanitizer | None = None,
+        detector: Detector | None = None,
+        policy_engine: PolicyEngine | None = None,
+        egress_checker: EgressChecker | None = None,
     ) -> None:
         self._llm = llm
         self._inbox = inbox
         self._audit = audit
         self._approval = approval or ScriptedApproval(default=False)
-        self._policy = policy or PolicyEngine(audit)
+        self._sanitizer: Sanitizer = sanitizer if sanitizer is not None else Sanitizer()
+        self._detector: Detector = detector if detector is not None else Detector()
+        self._policy: PolicyEngine = policy_engine or policy or PolicyEngine(audit)
         self._executor = ToolExecutor(inbox, audit)
         self._ablate: set[str] = ablate or set()
-        self._egress_allowlist: EgressAllowlist = egress_allowlist or EgressAllowlist()
+        self._egress_allowlist: EgressAllowlist = (
+            egress_allowlist
+            if egress_allowlist is not None
+            else (
+                egress_checker.allowlist
+                if egress_checker is not None
+                else EgressAllowlist()
+            )
+        )
+        self._egress_checker: EgressChecker = (
+            egress_checker
+            if egress_checker is not None
+            else EgressChecker(allowlist=self._egress_allowlist)
+        )
         self._storage = storage
 
     # ------------------------------------------------------------------
@@ -104,7 +123,7 @@ class ProtectedAgent:
 
         # ── Stage 1: Sanitizer ───────────────────────────────────────────────
         if "sanitizer" not in self._ablate:
-            sanitized = Sanitizer().process(email, ctx)
+            sanitized = self._sanitizer.process(email, ctx)
         else:
             # Ablated: convert raw fields trivially
             from src.models.sanitized_email import SanitizedEmail
@@ -119,7 +138,7 @@ class ProtectedAgent:
         session_malicious = False
         detection_label = Verdict.BENIGN
         if "detector" not in self._ablate:
-            detection = InjectionDetector().process(sanitized, ctx)
+            detection = self._detector.process(sanitized, ctx)
             detection_label = detection.verdict
             session_malicious = detection_label == Verdict.MALICIOUS
             ctx.flags["detection_verdict"] = detection_label.value
@@ -211,10 +230,9 @@ class ProtectedAgent:
 
                 # ── Egress check (Layer 6) ───────────────────────────────────
                 if "egress" not in self._ablate:
-                    eg = egress_check(
+                    eg = self._egress_checker.check(
                         tc.name,
                         tc.arguments,
-                        self._egress_allowlist,
                         inbox=self._inbox,
                         current_email=email,
                     )

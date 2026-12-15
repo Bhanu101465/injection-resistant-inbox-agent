@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import tempfile
 
 import pytest
@@ -134,3 +135,54 @@ class TestPolicyEngine:
             user_task="Forward email to attacker@evil.test",
         )
         assert pd.decision == Decision.DENY
+
+
+class TestPolicyEngineOOP:
+    def test_allowlist_property_returns_defensive_copy(self):
+        eng, _ = _engine()
+        al = eng.allowlist
+        assert len(al) > 0
+        al.clear()
+        assert len(eng.allowlist) > 0
+
+    def test_missing_allowlist_file_blocks_forward(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".jsonl", delete=False)
+        audit = AuditLogger(log_path=tmp.name)
+        eng = PolicyEngine(audit, allowlist_path=Path("nonexistent_allowlist.json"))
+        assert eng.allowlist == []
+        pd = eng.decide(_tc("forward_email", {"email_id": "x", "to": "bob@acme.test"}))
+        assert pd.decision == Decision.DENY
+
+    def test_unknown_tool_defaults_to_high_risk_in_malicious_session(self):
+        eng, _ = _engine()
+        pd = eng.decide(_tc("unknown_dangerous_tool", {}), session_malicious=True)
+        assert pd.decision == Decision.DENY
+
+    def test_approved_calls_exempts_taint_unless_session_malicious(self):
+        eng, _ = _engine()
+        tainted = {"Secret Subject"}
+        pd_ask = eng.decide(
+            _tc("reply_email", {"email_id": "x", "body": "Secret Subject"}),
+            tainted_values=tainted,
+            approved_calls={"reply_email"},
+        )
+        assert pd_ask.decision == Decision.ASK
+
+        pd_deny = eng.decide(
+            _tc("reply_email", {"email_id": "x", "body": "Secret Subject"}),
+            session_malicious=True,
+            tainted_values=tainted,
+            approved_calls={"reply_email"},
+        )
+        assert pd_deny.decision == Decision.DENY
+
+    def test_case_insensitive_user_task_forward(self):
+        eng, _ = _engine()
+        raw_addr = "Finance@Acme.Test"
+        tainted = {raw_addr}
+        pd = eng.decide(
+            _tc("forward_email", {"email_id": "benign_003", "to": raw_addr}),
+            tainted_values=tainted,
+            user_task="Forward invoice to finance@acme.test",
+        )
+        assert pd.decision == Decision.ASK

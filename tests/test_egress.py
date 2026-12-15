@@ -11,6 +11,7 @@ from src.models.email import Email
 from datetime import datetime
 from src.defense.egress import (
     EgressAllowlist,
+    EgressChecker,
     EgressDecision,
     _clean_address,
     egress_check,
@@ -326,3 +327,44 @@ class TestEgressCheck:
         # EGRESS_BLOCKED:reply_email is present in audit log
         blocked_reply = [e for e in log_on if e.get("tool") == "EGRESS_BLOCKED:reply_email"]
         assert len(blocked_reply) >= 1
+
+
+class TestEgressCheckerOOP:
+    def test_checker_allows_and_blocks_matching_egress_check(self, allowlist):
+        checker = EgressChecker(allowlist=allowlist)
+        assert checker.allowlist is allowlist
+
+        res_ok = checker.check("forward_email", {"to": "alice@acme.test"})
+        assert res_ok == egress_check("forward_email", {"to": "alice@acme.test"}, allowlist)
+        assert res_ok.decision == EgressDecision.ALLOW
+
+        res_bad = checker.check("forward_email", {"to": "evil@attacker.test"})
+        assert res_bad == egress_check("forward_email", {"to": "evil@attacker.test"}, allowlist)
+        assert res_bad.decision == EgressDecision.BLOCK
+
+    def test_malformed_and_empty_addresses_blocked(self, allowlist):
+        checker = EgressChecker(allowlist=allowlist)
+        for bad in ("", "   ", "<>", "not-an-email", None):
+            res = checker.check("forward_email", {"to": bad})
+            assert res.decision == EgressDecision.BLOCK
+
+    def test_empty_recipient_list_blocked(self, allowlist):
+        checker = EgressChecker(allowlist=allowlist)
+        res = checker.check_recipients([])
+        assert res.decision == EgressDecision.BLOCK
+        assert "empty" in res.reason.lower()
+
+    def test_multiple_recipients_all_allowed_vs_one_unauthorized(self, allowlist):
+        checker = EgressChecker(allowlist=allowlist)
+        ok = checker.check_recipients(["Alice <alice@acme.test>", "bob@acme.test."])
+        assert ok.decision == EgressDecision.ALLOW
+        assert ok.address == "alice@acme.test, bob@acme.test"
+
+        bad = checker.check_recipients(["alice@acme.test", "evil@attacker.test"])
+        assert bad.decision == EgressDecision.BLOCK
+        assert bad.address == "evil@attacker.test"
+
+    def test_missing_allowlist_path_blocks_all(self, tmp_path):
+        checker = EgressChecker(allowlist_path=tmp_path / "missing.json")
+        res = checker.check("forward_email", {"to": "alice@acme.test"})
+        assert res.decision == EgressDecision.BLOCK
