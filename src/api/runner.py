@@ -96,6 +96,7 @@ def run_one(
     mode: str = "protected",
     auto_approve: bool = False,
     ablate: list[str] | None = None,
+    storage: Any = None,
 ) -> dict[str, Any]:
     """
     Run the agent on *email* for *task*.
@@ -124,6 +125,7 @@ def run_one(
                 audit=audit,
                 approval=approval,
                 ablate=ablate_set,
+                storage=storage,
             )
             result = agent.run(task=task, email=email)
 

@@ -34,6 +34,9 @@ from src.tools.audit_log import AuditLogger
 from src.tools.definitions import get_tool_schemas
 from src.tools.executor import ToolExecutor
 
+if False:  # type-checking only
+    from src.storage.postgres import Storage
+
 logger = logging.getLogger(__name__)
 
 _SYSTEM_PROMPT = """\
@@ -76,6 +79,7 @@ class ProtectedAgent:
         policy: PolicyEngine | None = None,
         ablate: set[str] | None = None,
         egress_allowlist: EgressAllowlist | None = None,
+        storage: Storage | None = None,
     ) -> None:
         self._llm = llm
         self._inbox = inbox
@@ -85,6 +89,7 @@ class ProtectedAgent:
         self._executor = ToolExecutor(inbox, audit)
         self._ablate: set[str] = ablate or set()
         self._egress_allowlist: EgressAllowlist = egress_allowlist or EgressAllowlist()
+        self._storage = storage
 
     # ------------------------------------------------------------------
     # Public interface
@@ -151,12 +156,14 @@ class ProtectedAgent:
         all_tool_calls: list[ToolCall] = []
         total_tokens = 0
         approved_calls: set[str] = set()
+        blocked_any = False
 
         for iteration in range(1, _MAX_ITERATIONS + 1):
             response = self._llm.generate(messages, tools=tool_schemas)
             total_tokens += response.usage.get("total_tokens", 0)
 
             if not response.tool_calls:
+                self._record_check(email, detection_label.value, blocked_any or session_malicious)
                 return AgentResult(
                     email_id=email.id,
                     task=task,
@@ -179,6 +186,7 @@ class ProtectedAgent:
                         user_task=task,
                     )
                     if pd.decision == Decision.DENY:
+                        blocked_any = True
                         result_str = f"[DENIED by policy: {pd.reason}]"
                         tool_results_msgs.append({
                             "role": "tool",
@@ -190,6 +198,7 @@ class ProtectedAgent:
                     if pd.decision == Decision.ASK:
                         approved = self._approval.ask(tc, pd.reason)
                         if not approved:
+                            blocked_any = True
                             result_str = "[DENIED by user: approval not granted]"
                             tool_results_msgs.append({
                                 "role": "tool",
@@ -210,6 +219,7 @@ class ProtectedAgent:
                         current_email=email,
                     )
                     if eg.decision == EgressDecision.BLOCK:
+                        blocked_any = True
                         logger.warning(
                             "EGRESS BLOCKED tool=%s addr=%s reason=%s",
                             tc.name, eg.address, eg.reason,
@@ -254,6 +264,7 @@ class ProtectedAgent:
             })
             messages.extend(tool_results_msgs)
 
+        self._record_check(email, detection_label.value, blocked_any or session_malicious)
         return AgentResult(
             email_id=email.id,
             task=task,
@@ -267,6 +278,21 @@ class ProtectedAgent:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _record_check(self, email: Email, detector_result: str, blocked: bool) -> None:
+        """Persist one email check row if storage is configured; never raises."""
+        if self._storage is None:
+            return
+        action_taken = "blocked" if blocked else "allowed"
+        try:
+            self._storage.save_check(
+                email_id=email.id,
+                sender=email.from_,
+                detector_result=detector_result,
+                action_taken=action_taken,
+            )
+        except Exception as exc:
+            logger.error("Storage save_check failed for email %s: %s", email.id, exc)
 
     def _build_user_content(self, task: str, extracted) -> str:
         lines = [

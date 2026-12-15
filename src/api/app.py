@@ -20,6 +20,7 @@ from src.defense.sanitizer import Sanitizer
 from src.models.detection import Verdict
 from src.models.email import Email
 from src.models.pipeline import StageContext
+from src.storage import Storage
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -49,6 +50,7 @@ def _load_all() -> None:
 
 
 _load_all()
+_storage = Storage()
 
 # ---------------------------------------------------------------------------
 # App
@@ -133,6 +135,7 @@ def _run_and_wrap(
     auto_approve: bool,
     ablate: list[str],
     detector: DetectorInfo,
+    storage: Storage | None = None,
 ) -> RunResult:
     from src.api.runner import run_one  # local import keeps startup fast
 
@@ -143,6 +146,7 @@ def _run_and_wrap(
         mode=mode,
         auto_approve=auto_approve,
         ablate=ablate,
+        storage=storage,
     )
     return RunResult(
         mode=mode,
@@ -200,6 +204,18 @@ def list_tasks() -> list[dict]:
     return _tasks
 
 
+@app.get("/stats", tags=["data"])
+def get_stats() -> dict:
+    """Return blocked and allowed email check counts per day."""
+    try:
+        return _storage.get_stats()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"PostgreSQL stats unavailable: {exc}",
+        )
+
+
 @app.post("/run", response_model=RunResult, tags=["agent"])
 def run_single(req: RunRequest) -> RunResult:
     """Run the agent on one email in baseline or protected mode."""
@@ -224,6 +240,7 @@ def run_single(req: RunRequest) -> RunResult:
         auto_approve=req.auto_approve,
         ablate=req.ablate,
         detector=detector,
+        storage=_storage,
     )
 
 
